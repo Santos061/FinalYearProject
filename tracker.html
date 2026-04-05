@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GPS Tracker</title>
+
+  <!-- Leaflet CSS (free map, no API key needed) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: Arial, sans-serif; background: #1a1a2e; color: #eee; }
+
+    #map { width: 100%; height: 65vh; }
+
+    .info-panel {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 16px;
+      padding: 20px;
+    }
+    .card {
+      background: #16213e;
+      border: 1px solid #0f3460;
+      border-radius: 10px;
+      padding: 16px 24px;
+      min-width: 160px;
+      text-align: center;
+    }
+    .card .label { font-size: 12px; color: #888; text-transform: uppercase; }
+    .card .value { font-size: 22px; font-weight: bold; margin-top: 4px; color: #e94560; }
+
+    #status {
+      text-align: center;
+      padding: 10px;
+      font-size: 14px;
+      color: #53d769;
+    }
+    #status.error { color: #e94560; }
+
+    a.map-link {
+      display: inline-block;
+      margin-top: 10px;
+      padding: 8px 18px;
+      background: #e94560;
+      color: #fff;
+      border-radius: 6px;
+      text-decoration: none;
+      font-size: 14px;
+    }
+    a.map-link:hover { background: #c73650; }
+
+    .header {
+      text-align: center;
+      padding: 14px;
+      background: #16213e;
+      border-bottom: 2px solid #0f3460;
+    }
+    .header h1 { font-size: 22px; color: #e94560; }
+  </style>
+</head>
+<body>
+
+  <div class="header">
+    <h1>📡 Live GPS Tracker</h1>
+  </div>
+
+  <div id="map"></div>
+
+  <div id="status">Connecting to Firebase...</div>
+
+  <div class="info-panel">
+    <div class="card">
+      <div class="label">Latitude</div>
+      <div class="value" id="lat">--</div>
+    </div>
+    <div class="card">
+      <div class="label">Longitude</div>
+      <div class="value" id="lon">--</div>
+    </div>
+    <div class="card">
+      <div class="label">Altitude</div>
+      <div class="value" id="alt">--</div>
+    </div>
+    <div class="card">
+      <div class="label">Last Update</div>
+      <div class="value" id="time" style="font-size:16px;">--</div>
+    </div>
+  </div>
+
+  <div style="text-align:center; padding-bottom: 20px;">
+    <a class="map-link" id="gmapLink" href="#" target="_blank">Open in Google Maps</a>
+  </div>
+
+  <!-- Leaflet JS -->
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <!-- Firebase v9 compat (simple CDN, no build tools needed) -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-database-compat.js"></script>
+
+  <script>
+    // ---- Firebase Config (matches your .ino) ----
+    const firebaseConfig = {
+      apiKey: "AIzaSyB84TnPT7b0uF0rlgrtFmVzJGtoiTqKErY",
+      databaseURL: "https://gps-track-1c803-default-rtdb.asia-southeast1.firebasedatabase.app"
+    };
+
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.database();
+
+    // ---- Leaflet Map ----
+    const map = L.map("map").setView([20.5937, 78.9629], 5);   // default: India center
+
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      attribution: "&copy; OpenStreetMap contributors"
+    }).addTo(map);
+
+    let marker = null;
+    let pathLine = null;
+    const pathCoords = [];
+
+    // ---- Listen for real-time updates ----
+    const statusEl = document.getElementById("status");
+
+    db.ref("/gps").on("value",
+      (snapshot) => {
+        const data = snapshot.val();
+        if (!data || data.lat == null || data.lon == null) {
+          statusEl.textContent = "Waiting for GPS data from device...";
+          statusEl.className = "error";
+          return;
+        }
+
+        const lat = data.lat;
+        const lon = data.lon;
+        const alt = data.alt || 0;
+
+        // Update info cards
+        document.getElementById("lat").textContent = lat.toFixed(6);
+        document.getElementById("lon").textContent = lon.toFixed(6);
+        document.getElementById("alt").textContent = alt.toFixed(1) + " m";
+        document.getElementById("time").textContent = new Date().toLocaleTimeString();
+
+        // Google Maps link
+        const gmapUrl = `https://www.google.com/maps?q=${lat},${lon}`;
+        document.getElementById("gmapLink").href = gmapUrl;
+
+        // Update marker
+        const latlng = [lat, lon];
+        if (marker) {
+          marker.setLatLng(latlng);
+        } else {
+          marker = L.marker(latlng).addTo(map)
+            .bindPopup("📍 Device Location").openPopup();
+        }
+
+        // Draw path trail
+        pathCoords.push(latlng);
+        if (pathLine) {
+          pathLine.setLatLngs(pathCoords);
+        } else {
+          pathLine = L.polyline(pathCoords, { color: "#e94560", weight: 3 }).addTo(map);
+        }
+
+        map.setView(latlng, Math.max(map.getZoom(), 15));
+
+        statusEl.textContent = "🟢 Live — receiving data";
+        statusEl.className = "";
+      },
+      (error) => {
+        statusEl.textContent = "❌ Firebase error: " + error.message;
+        statusEl.className = "error";
+        console.error(error);
+      }
+    );
+  </script>
+
+</body>
+</html>
